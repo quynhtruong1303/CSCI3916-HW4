@@ -11,6 +11,7 @@ var authController = require('./auth');
 var authJwtController = require('./auth_jwt');
 var jwt = require('jsonwebtoken');
 var cors = require('cors');
+var mongoose = require('mongoose');
 var User = require('./Users');
 var Movie = require('./Movies');
 var Review = require('./Reviews');
@@ -76,11 +77,11 @@ router.post('/signin', function (req, res) {
 
     User.findOne({ username: userNew.username }).select('name username password').exec(function(err, user) {
         if (err) {
-            res.send(err);
+            return res.send(err);
         }
 
         if (!user) {
-            res.status(401).send({ success: false, msg: 'Authentication failed. User not found.'});
+            return res.status(401).send({ success: false, msg: 'Authentication failed. User not found.'});
         }
 
         user.comparePassword(userNew.password, function(isMatch) {
@@ -114,15 +115,15 @@ router.route('/movies')
                 }
             ]).exec(function(err, movies) {
                 if (err) {
-                    res.status(500).json({ success: false, message: err.message});
+                    return res.status(500).json({ success: false, message: err.message});
                 }
                 res.json(movies);
             });
         } else {
             // Return movies without reviews
-            Movie.find(function(err, movie) {
+            Movie.find(function(err, movies) {
                 if (err) {
-                    res.status(500).json({ success: false, message: err.message});
+                    return res.status(500).json({ success: false, message: err.message});
                 }
                 res.json(movies);
             });
@@ -134,39 +135,70 @@ router.route('/movies')
             return res.status(400).json({ success: false, message: 'Movie must include at least one actor.'});
         }
         var movie = new Movie();
-        movie.tile = req.body.title;
+        movie.title = req.body.title;
         movie.releaseDate = req.body.releaseDate;
         movie.genre = req.body.genre;
         movie.actors = req.body.actors;
 
         movie.save(function(err) {
             if (err) {
-                res.status(400).json({success: false, message: err.message});
+                return res.status(400).json({success: false, message: err.message});
             }
             res.status(201).json({ success: true, message: 'Movie saved.', movie: movie});
         });
     })
     .put(authJwtController.isAuthenticated, function(req, res) {
+        res.status(405).json({ success: false, message: 'PUT not supported on /movies. Use /movies/:movieId.' });
+    })
+    .delete(authJwtController.isAuthenticated, function(_req, res) {
+        res.status(405).json({ success: false, message: 'DELETE not supported on /movies. Use /movies/:movieId.' });
+    });
+
+router.route('/movies/:movieId')
+    // GET a single movie by ID - if ?reviews=true, include its reviews via $lookup
+    .get(authJwtController.isAuthenticated, function(req, res) {
+        if (req.query.reviews === 'true') {
+            Movie.aggregate([
+                { $match: { _id: new mongoose.Types.ObjectId(req.params.movieId) } },
+                {
+                    $lookup: {
+                        from: 'reviews',
+                        localField: '_id',
+                        foreignField: 'movieId',
+                        as: 'reviews'
+                    }
+                }
+            ]).exec(function(err, result) {
+                if (err) { return res.status(500).json({ success: false, message: err.message }); }
+                if (!result || result.length === 0) { return res.status(404).json({ success: false, message: 'Movie not found.' }); }
+                res.json(result[0]); // aggregate returns an array; send the first (and only) item
+            });
+        } else {
+            Movie.findById(req.params.movieId, function(err, movie) {
+                if (err) { return res.status(500).json({ success: false, message: err.message }); }
+                if (!movie) { return res.status(404).json({ success: false, message: 'Movie not found.' }); }
+                res.json(movie);
+            });
+        }
+    })
+    .put(authJwtController.isAuthenticated, function(req, res) {
         Movie.findByIdAndUpdate(
-            req.params.movieId, 
+            req.params.movieId,
             req.body,
-            { new: true, runValidators: true},
+            { new: true, runValidators: true },
             function(err, movie) {
-                if (err) return res.status(404).json({ success: false, message: err.message});
-                if (!movie) return res.status(404).json({ success: false, message: 'Movie ot found.'});
-                req.json({ success: true, message: 'Movie updated.', movie: movie});
+                if (err) { return res.status(400).json({ success: false, message: err.message }); }
+                if (!movie) { return res.status(404).json({ success: false, message: 'Movie not found.' }); }
+                res.json({ success: true, message: 'Movie updated.', movie: movie });
             }
         );
     })
     .delete(authJwtController.isAuthenticated, function(req, res) {
-        Movie.findByIdAndRemove(
-            req.params.movieId,
-            function(err, movie) {
-                if (err) return res.status(500).json({ success: false, message: err.message });
-                if (!movie) return res.status(404).json({ success: false, message: 'Movie not found.' });
-                res.json({ success: true, message: 'Movie deleted.' });
-            }
-        );
+        Movie.findByIdAndRemove(req.params.movieId, function(err, movie) {
+            if (err) { return res.status(500).json({ success: false, message: err.message }); }
+            if (!movie) { return res.status(404).json({ success: false, message: 'Movie not found.' }); }
+            res.json({ success: true, message: 'Movie deleted.' });
+        });
     });
 
 // ----- Review Routes -----
