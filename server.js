@@ -113,6 +113,12 @@ router.route('/movies')
                         foreignField: 'movieId',    // Review's movieId field
                         as: 'reviews'       // output array field name
                     }
+                },
+                {
+                    // Calculate average rating from the joined reviews array
+                    $addFields: {
+                        avgRating: { $avg: '$reviews.rating' }
+                    }
                 }
             ]).exec(function(err, movies) {
                 if (err) {
@@ -145,7 +151,7 @@ router.route('/movies')
             if (err) {
                 return res.status(400).json({success: false, message: err.message});
             }
-            res.status(201).json({ success: true, message: 'Movie saved.', movie: movie});
+            res.status(200).json({ success: true, message: 'Movie saved.', movie: movie});
         });
     })
     .put(authJwtController.isAuthenticated, function(req, res) {
@@ -167,6 +173,12 @@ router.route('/movies/:movieId')
                         localField: '_id',
                         foreignField: 'movieId',
                         as: 'reviews'
+                    }
+                },
+                {
+                    // Calculate average rating from the joined reviews array
+                    $addFields: {
+                        avgRating: { $avg: '$reviews.rating' }
                     }
                 }
             ]).exec(function(err, result) {
@@ -229,7 +241,7 @@ router.route('/reviews')
             review.save(function(err) {
                 if (err) return res.status(400).json({ success: false, message: err.message });
                 // Assignment requires this exact response message
-                res.status(201).json({ message: 'Review created!' });
+                res.status(200).json({ message: 'Review created!' });
             });
         });
     });
