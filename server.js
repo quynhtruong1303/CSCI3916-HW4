@@ -24,6 +24,9 @@ app.use(passport.initialize());
 
 var router = express.Router();
 
+// Helper provided by the instructor scaffold — builds a standard JSON object
+// containing request headers, a unique key from env vars, and the request body.
+// Referenced by UNIQUE_KEY environment variable (used for analytics/tracking).
 function getJSONObjectForMovieRequirement(req) {
     var json = {
         headers: "No headers",
@@ -41,6 +44,8 @@ function getJSONObjectForMovieRequirement(req) {
 
     return json;
 }
+
+// ----- Auth Routes -----
 
 router.post('/signup', function(req, res) {
     if (!req.body.username || !req.body.password) {
@@ -74,6 +79,10 @@ router.post('/signin', function (req, res) {
             res.send(err);
         }
 
+        if (!user) {
+            res.status(401).send({ success: false, msg: 'Authentication failed. User not found.'});
+        }
+
         user.comparePassword(userNew.password, function(isMatch) {
             if (isMatch) {
                 var userToken = { id: user.id, username: user.username };
@@ -86,6 +95,111 @@ router.post('/signin', function (req, res) {
         })
     })
 });
+
+// ----- Movie Routes -----
+
+router.route('/movies')
+    // GET all movies - if ?reviews=true, aggregate reviews with each movie
+    .get(authJwtController.isAuthenticated, function(req, res) {
+        if (req.query.reviews === 'true') {
+            // Use MongoDB $lookup to join the reviews collection into the movies results
+            Movie.aggregate([
+                {
+                    $lookup: {
+                        from: 'reviews',    // the MongoDB collection name
+                        localField: '_id',  // Movie's _id field
+                        foreignField: 'movieId',    // Review's movieId field
+                        as: 'reviews'       // output array field name
+                    }
+                }
+            ]).exec(function(err, movies) {
+                if (err) {
+                    res.status(500).json({ success: false, message: err.message});
+                }
+                res.json(movies);
+            });
+        } else {
+            // Return movies without reviews
+            Movie.find(function(err, movie) {
+                if (err) {
+                    res.status(500).json({ success: false, message: err.message});
+                }
+                res.json(movies);
+            });
+        }
+    })
+    // POST a new movie - requires JWT
+    .post(authJwtController.isAuthenticated, function(req, res) {
+        if (!req.body.actors || req.body.actors.length === 0) {
+            return res.status(400).json({ success: false, message: 'Movie must include at least one actor.'});
+        }
+        var movie = new Movie();
+        movie.tile = req.body.title;
+        movie.releaseDate = req.body.releaseDate;
+        movie.genre = req.body.genre;
+        movie.actors = req.body.actors;
+
+        movie.save(function(err) {
+            if (err) {
+                res.status(400).json({success: false, message: err.message});
+            }
+            res.status(201).json({ success: true, message: 'Movie saved.', movie: movie});
+        });
+    })
+    .put(authJwtController.isAuthenticated, function(req, res) {
+        Movie.findByIdAndUpdate(
+            req.params.movieId, 
+            req.body,
+            { new: true, runValidators: true},
+            function(err, movie) {
+                if (err) return res.status(404).json({ success: false, message: err.message});
+                if (!movie) return res.status(404).json({ success: false, message: 'Movie ot found.'});
+                req.json({ success: true, message: 'Movie updated.', movie: movie});
+            }
+        );
+    })
+    .delete(authJwtController.isAuthenticated, function(req, res) {
+        Movie.findByIdAndRemove(
+            req.params.movieId,
+            function(err, movie) {
+                if (err) return res.status(500).json({ success: false, message: err.message });
+                if (!movie) return res.status(404).json({ success: false, message: 'Movie not found.' });
+                res.json({ success: true, message: 'Movie deleted.' });
+            }
+        );
+    });
+
+// ----- Review Routes -----
+
+router.route('/reviews')
+    // GET all reviews (no auth required — useful for testing)
+    .get(authJwtController.isAuthenticated, function(req, res) {
+        Review.find(function(err, reviews) {
+            if (err) return res.status(500).json({ success: false, message: err.message });
+            res.json(reviews);
+        });
+    })
+    // POST a new review — JWT required; username comes from the token, not the request body
+    .post(authJwtController.isAuthenticated, function(req, res) {
+        // Verify the referenced movie actually exists before saving the review
+        Movie.findById(req.body.movieId, function(err, movie) {
+            if (err)    return res.status(500).json({ success: false, message: err.message });
+            if (!movie) return res.status(404).json({ success: false, message: 'Movie not found.' });
+
+            var review = new Review();
+            review.movieId  = req.body.movieId;
+            // Pull the username directly from the decoded JWT payload (req.user set by passport)
+            review.username = req.user.username;
+            review.review   = req.body.review;
+            review.rating   = req.body.rating;
+
+            review.save(function(err) {
+                if (err) return res.status(400).json({ success: false, message: err.message });
+                // Assignment requires this exact response message
+                res.status(201).json({ message: 'Review created!' });
+            });
+        });
+    });
 
 app.use('/', router);
 app.listen(process.env.PORT || 8080);
